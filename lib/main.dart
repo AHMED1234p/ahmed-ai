@@ -619,7 +619,7 @@ class _MessageBubble extends StatelessWidget {
                   _MetricLabel(icon: Icons.speed, label: 'حرف/ث', value: (message.charactersPerSecond ?? 0).toStringAsFixed(1)),
                   _MetricLabel(icon: Icons.view_stream_outlined, label: 'دفعات العرض', value: message.outputChunks.toString()),
                   if (message.memoryBeforeBytes != null) _MetricLabel(icon: Icons.memory, label: 'RAM قبل تحميل النموذج', value: _formatBytes(message.memoryBeforeBytes!)),
-                  if (message.memoryAfterLoadBytes != null) _MetricLabel(icon: Icons.memory_alt, label: 'RAM بعد التحميل', value: _formatBytes(message.memoryAfterLoadBytes!)),
+                  if (message.memoryAfterLoadBytes != null) _MetricLabel(icon: Icons.memory, label: 'RAM بعد التحميل', value: _formatBytes(message.memoryAfterLoadBytes!)),
                   if (message.peakMemoryBytes != null) _MetricLabel(icon: Icons.trending_up, label: 'أعلى RAM للتطبيق', value: _formatBytes(message.peakMemoryBytes!)),
                   if (message.memoryAfterGenerationBytes != null) _MetricLabel(icon: Icons.memory_outlined, label: 'RAM بعد التوليد', value: _formatBytes(message.memoryAfterGenerationBytes!)),
                 ],
