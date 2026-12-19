@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:llm_llamacpp/llm_llamacpp.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Downloads and runs the Qwen3 GGUF model in the app's private storage.
+/// Manages GGUF models in the app-private models directory.
 class LocalModelService {
   static const modelRepoId = 'ggml-org/Qwen3-1.7B-GGUF';
   static const modelFileName = 'Qwen3-1.7B-Q4_K_M.gguf';
@@ -14,37 +14,95 @@ class LocalModelService {
   String? _modelPath;
 
   bool get isModelLoaded => _chat != null && _modelPath != null;
+  String? get activeModelPath => _modelPath;
 
-  Future<String> _expectedModelPath() async {
-    final dir = await getApplicationSupportDirectory();
-    return '${dir.path}/models/$modelFileName';
+  Future<Directory> _modelsDirectory() async {
+    final appDir = await getApplicationSupportDirectory();
+    final dir = Directory('${appDir.path}/models');
+    await dir.create(recursive: true);
+    return dir;
   }
 
-  /// Returns the existing complete model path, or null if it is not installed.
+  Future<String> _expectedModelPath() async {
+    final dir = await _modelsDirectory();
+    return '${dir.path}/$modelFileName';
+  }
+
+  /// Lists valid GGUF files stored privately by this app.
+  Future<List<File>> listModels() async {
+    final dir = await _modelsDirectory();
+    final files = <File>[];
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is File && entity.path.toLowerCase().endsWith('.gguf')) {
+        files.add(entity);
+      }
+    }
+    files.sort((a, b) => a.uri.pathSegments.last.toLowerCase()
+        .compareTo(b.uri.pathSegments.last.toLowerCase()));
+    return files;
+  }
+
+  /// Copies a selected GGUF file into the app-private models directory.
+  Future<File> importModel(String sourcePath) async {
+    final source = File(sourcePath);
+    if (!await source.exists()) {
+      throw StateError('لم يتم العثور على الملف المحدد.');
+    }
+    if (!source.path.toLowerCase().endsWith('.gguf')) {
+      throw StateError('الملف المحدد ليس بصيغة GGUF.');
+    }
+    final size = await source.length();
+    if (size < 100000000) {
+      throw StateError('حجم الملف صغير بشكل غير متوقع؛ لم تتم إضافته.');
+    }
+
+    final dir = await _modelsDirectory();
+    final originalName = source.uri.pathSegments.isNotEmpty
+        ? Uri.decodeComponent(source.uri.pathSegments.last)
+        : 'imported-model.gguf';
+    final dot = originalName.lastIndexOf('.');
+    final base = dot > 0 ? originalName.substring(0, dot) : originalName;
+    final extension = dot > 0 ? originalName.substring(dot) : '.gguf';
+
+    var destination = File('${dir.path}/$originalName');
+    var suffix = 1;
+    while (await destination.exists()) {
+      destination = File('${dir.path}/${base}_$suffix$extension');
+      suffix++;
+    }
+
+    if (source.absolute.path == destination.absolute.path) {
+      return source;
+    }
+    return source.copy(destination.path);
+  }
+
+  Future<void> deleteModel(String path) async {
+    if (_modelPath == path) {
+      await unloadModel();
+    }
+    final file = File(path);
+    if (await file.exists()) await file.delete();
+  }
+
+  /// Returns the original Qwen model if it is installed.
   Future<String?> findDownloadedModel() async {
     final path = await _expectedModelPath();
     final file = File(path);
     if (!await file.exists()) return null;
     final size = await file.length();
     if (size < minimumModelBytes) {
-      // A partial file must not be treated as an installed model.
       await file.delete();
       return null;
     }
-    _modelPath = path;
     return path;
   }
 
   Future<String> downloadModel() async {
-    final dir = await getApplicationSupportDirectory();
-    final modelDir = Directory('${dir.path}/models');
-    await modelDir.create(recursive: true);
-
-    // Use the repository's exact published filename. This avoids ambiguous
-    // or failed automatic quantization matching in the model resolver.
+    final dir = await _modelsDirectory();
     final path = await _modelManager.getModel(
       modelRepoId,
-      outputDir: modelDir.path,
+      outputDir: dir.path,
       preferredFile: modelFileName,
     );
 
@@ -59,31 +117,45 @@ class LocalModelService {
         'احذف الملف الجزئي وأعد التنزيل.',
       );
     }
-
-    _modelPath = path;
     return path;
   }
 
-  Future<void> loadModel() async {
-    final path = _modelPath ?? await findDownloadedModel();
-    if (path == null) throw StateError('لم يتم العثور على ملف النموذج. نزّله أولاً.');
+  Future<void> loadModel([String? requestedPath]) async {
+    final path = requestedPath ?? await findDownloadedModel();
+    if (path == null) {
+      throw StateError('لم يتم العثور على نموذج. استورد ملف GGUF أو نزّل Qwen أولاً.');
+    }
+    final file = File(path);
+    if (!await file.exists()) throw StateError('ملف النموذج غير موجود.');
 
+    await unloadModel();
     final chat = LlamaCppChatRepository(
       contextSize: 2048,
       batchSize: 256,
       threads: null,
       nGpuLayers: 0,
     );
-    await chat.loadModel(path);
-    _chat = chat;
-    _modelPath = path;
+    try {
+      await chat.loadModel(path);
+      _chat = chat;
+      _modelPath = path;
+    } catch (_) {
+      chat.dispose();
+      rethrow;
+    }
+  }
+
+  Future<void> unloadModel() async {
+    _chat?.dispose();
+    _chat = null;
+    _modelPath = null;
   }
 
   Stream<String> generate(List<LLMMessage> history) async* {
     final chat = _chat;
     if (chat == null) throw StateError('النموذج غير محمّل.');
     final stream = chat.streamChat(
-      'ahmed-qwen3',
+      'ahmed-local-model',
       messages: [
         LLMMessage(
           role: LLMRole.system,
@@ -99,8 +171,7 @@ class LocalModelService {
   }
 
   Future<void> dispose() async {
-    _chat?.dispose();
-    _chat = null;
+    await unloadModel();
     _modelManager.dispose();
   }
 }
