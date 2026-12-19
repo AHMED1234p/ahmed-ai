@@ -26,6 +26,12 @@ jobs:
       - name: Generate Android project
         run: flutter create --platforms=android --org com.ahmedai .
 
+      - name: Ensure Android network permissions
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          grep -q 'android.permission.INTERNET' "$MANIFEST" || sed -i '/<manifest /a\\    <uses-permission android:name="android.permission.INTERNET" />' "$MANIFEST"
+          grep -q 'android.permission.ACCESS_NETWORK_STATE' "$MANIFEST" || sed -i '/<manifest /a\\    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />' "$MANIFEST"
+
       - name: Install dependencies
         run: flutter pub get
 
