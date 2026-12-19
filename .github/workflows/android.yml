@@ -35,7 +35,13 @@ jobs:
           content = content.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 36")
           gradle.write_text(content)
           PY
-          yes | sdkmanager "platforms;android-36"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager was not found under $SDK_ROOT/cmdline-tools"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" "platforms;android-36"
 
       - name: Ensure Android network permissions
         run: |
@@ -51,7 +57,8 @@ jobs:
                   end = content.find(">", content.find("<manifest")) + 1
                   content = content[:end] + f'\n    <uses-permission android:name="{permission}" />' + content[end:]
           manifest.write_text(content)
-          
+          PY
+
       - name: Install dependencies
         run: flutter pub get
 
