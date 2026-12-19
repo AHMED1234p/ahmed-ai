@@ -65,19 +65,26 @@ jobs:
       - name: Align file_picker Android library compile SDK
         run: |
           python3 - <<'PY'
-          import re
           from pathlib import Path
 
           candidates = list(Path.home().glob(".pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle"))
           if not candidates:
               raise SystemExit("Could not find file_picker Android Gradle build file in the Pub cache")
           for gradle in candidates:
-              content = gradle.read_text()
-              updated = re.sub(r"\\bcompileSdkVersion\\s+\\d+", "compileSdkVersion 36", content)
-              updated = re.sub(r"\\bcompileSdk\\s*=\\s*\\d+", "compileSdk = 36", updated)
-              if updated == content:
+              lines = gradle.read_text().splitlines()
+              changed = False
+              for index, line in enumerate(lines):
+                  stripped = line.strip()
+                  indent = line[:len(line) - len(line.lstrip())]
+                  if stripped.startswith("compileSdkVersion"):
+                      lines[index] = indent + "compileSdkVersion 36"
+                      changed = True
+                  elif stripped.startswith("compileSdk ") or stripped.startswith("compileSdk="):
+                      lines[index] = indent + "compileSdk = 36"
+                      changed = True
+              if not changed:
                   raise SystemExit(f"Could not identify compileSdk declaration in {gradle}")
-              gradle.write_text(updated)
+              gradle.write_text("\\n".join(lines) + "\\n")
               print(f"Updated {gradle} to compileSdk 36")
           PY
 
