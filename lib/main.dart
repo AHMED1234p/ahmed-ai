@@ -49,7 +49,36 @@ class _ChatScreenState extends State<ChatScreen> {
   final List<ChatMessage> _messages = [];
   bool _busy = false;
   bool _ready = false;
-  String _modelStatus = 'النموذج غير مثبت';
+  String _modelStatus = 'جارٍ التحقق من النموذج...';
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreModel();
+  }
+
+  Future<void> _restoreModel() async {
+    try {
+      final path = await _modelService.findDownloadedModel();
+      if (path == null) {
+        if (mounted) setState(() => _modelStatus = 'النموذج غير مثبت');
+        return;
+      }
+      if (mounted) setState(() => _modelStatus = 'تم العثور على النموذج. جارٍ تحميله...');
+      await _modelService.loadModel();
+      if (!mounted) return;
+      setState(() {
+        _ready = true;
+        _modelStatus = 'النموذج جاهز — يعمل محلياً';
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _ready = false;
+        _modelStatus = 'تعذر تحميل النموذج المحفوظ: $e';
+      });
+    }
+  }
 
   Future<void> _setupModel() async {
     if (_busy) return;
