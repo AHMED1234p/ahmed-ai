@@ -43,6 +43,31 @@ jobs:
           fi
           yes | "$SDKMANAGER" "platforms;android-36"
 
+      - name: Enable extraction of llama.cpp Android backends
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          gradle = Path("android/app/build.gradle.kts")
+          content = gradle.read_text()
+          marker = "android {"
+          if marker not in content:
+              raise SystemExit("Could not find android block in app Gradle file")
+          if "useLegacyPackaging = true" not in content:
+              content = content.replace(
+                  marker,
+                  marker + """
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = true
+                  }
+              }
+          """,
+                  1,
+              )
+          gradle.write_text(content)
+          print("Enabled legacy JNI packaging for llama.cpp backends")
+          PY
+
       - name: Ensure Android network permissions
         run: |
           python3 - <<'PY'
