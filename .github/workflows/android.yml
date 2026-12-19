@@ -23,21 +23,20 @@ jobs:
           channel: stable
           cache: true
 
-      # The repository does not yet contain generated Android platform files.
       - name: Generate Android project
         run: flutter create --platforms=android --org com.ahmedai .
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Analyze Dart code
-        run: flutter analyze
+      # Analyze application sources only. Flutter's generated test template
+      # can change independently of this app and is not part of this prototype.
+      - name: Analyze application code
+        run: flutter analyze lib
 
       - name: Build release APK
         run: flutter build apk --release
 
-      # Publish the .apk itself as a GitHub Release asset. This avoids the
-      # ZIP wrapper used by the Actions artifact download feature.
       - name: Publish direct APK download
         env:
           GH_TOKEN: ${{ github.token }}
