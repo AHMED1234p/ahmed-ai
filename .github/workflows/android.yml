@@ -6,11 +6,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
-    name: Build release APK
+    name: Build and publish direct APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -23,8 +23,7 @@ jobs:
           channel: stable
           cache: true
 
-      # The repository currently contains Dart sources but no generated
-      # Android platform folder. Generate the Android project in the runner.
+      # The repository does not yet contain generated Android platform files.
       - name: Generate Android project
         run: flutter create --platforms=android --org com.ahmedai .
 
@@ -37,10 +36,17 @@ jobs:
       - name: Build release APK
         run: flutter build apk --release
 
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: ahmed-ai-android-release
-          path: build/app/outputs/flutter-apk/app-release.apk
-          if-no-files-found: error
-          retention-days: 14
+      # Publish the .apk itself as a GitHub Release asset. This avoids the
+      # ZIP wrapper used by the Actions artifact download feature.
+      - name: Publish direct APK download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          TAG="apk-build-${RUN_NUMBER}-${RUN_ATTEMPT}"
+          gh release create "$TAG" \
+            build/app/outputs/flutter-apk/app-release.apk \
+            --title "AHMED AI Android APK - build ${RUN_NUMBER}" \
+            --notes "Automatically built Android APK from commit ${GITHUB_SHA}."
