@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:llm_llamacpp/llm_llamacpp.dart';
 import 'services/local_model_service.dart';
@@ -49,28 +52,135 @@ class _ChatScreenState extends State<ChatScreen> {
   final List<ChatMessage> _messages = [];
   bool _busy = false;
   bool _ready = false;
-  String _modelStatus = 'جارٍ التحقق من النموذج...';
+  String _modelStatus = 'جارٍ التحقق من النماذج...';
+  List<File> _models = [];
 
   @override
   void initState() {
     super.initState();
+    _refreshModels();
     _restoreModel();
+  }
+
+  Future<void> _refreshModels() async {
+    try {
+      final files = await _modelService.listModels();
+      if (mounted) setState(() => _models = files);
+    } catch (e) {
+      if (mounted) setState(() => _modelStatus = 'تعذر قراءة مكتبة النماذج: $e');
+    }
+  }
+
+  String _modelName(File file) => file.uri.pathSegments.last;
+
+  String _modelSize(File file) {
+    final bytes = file.lengthSync();
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  }
+
+  Future<void> _importModel() async {
+    if (_busy) return;
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['gguf'],
+        allowMultiple: false,
+      );
+      if (result == null || result.files.single.path == null) return;
+      setState(() {
+        _busy = true;
+        _modelStatus = 'جارٍ نسخ النموذج إلى مساحة التطبيق الخاصة...';
+      });
+      final imported = await _modelService.importModel(result.files.single.path!);
+      await _refreshModels();
+      if (!mounted) return;
+      setState(() => _modelStatus = 'تم استيراد ${_modelName(imported)}');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('تم استيراد النموذج: ${_modelName(imported)}')),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _modelStatus = 'تعذر استيراد النموذج: $e');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('فشل استيراد النموذج: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _selectModel(File file) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _modelStatus = 'جارٍ تحميل ${_modelName(file)}...';
+    });
+    try {
+      await _modelService.loadModel(file.path);
+      if (!mounted) return;
+      setState(() {
+        _ready = true;
+        _modelStatus = 'النموذج النشط: ${_modelName(file)}';
+      });
+      await _refreshModels();
+      if (mounted) Navigator.of(context).pop();
+    } catch (e) {
+      if (mounted) setState(() {
+        _ready = false;
+        _modelStatus = 'تعذر تحميل النموذج: $e';
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _deleteModel(File file) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('حذف النموذج؟'),
+        content: Text('سيتم حذف ${_modelName(file)} من مساحة التطبيق.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('حذف')),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await _modelService.deleteModel(file.path);
+      await _refreshModels();
+      if (_modelService.activeModelPath == null && mounted) {
+        setState(() {
+          _ready = false;
+          _modelStatus = 'تم حذف النموذج النشط';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر حذف النموذج: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _restoreModel() async {
     try {
       final path = await _modelService.findDownloadedModel();
       if (path == null) {
-        if (mounted) setState(() => _modelStatus = 'النموذج غير مثبت');
+        if (mounted) setState(() => _modelStatus = 'لا يوجد نموذج نشط. استورد ملف GGUF للبدء.');
         return;
       }
-      if (mounted) setState(() => _modelStatus = 'تم العثور على النموذج. جارٍ تحميله...');
-      await _modelService.loadModel();
+      if (mounted) setState(() => _modelStatus = 'تم العثور على Qwen. جارٍ تحميله...');
+      await _modelService.loadModel(path);
       if (!mounted) return;
       setState(() {
         _ready = true;
         _modelStatus = 'النموذج جاهز — يعمل محلياً';
       });
+      await _refreshModels();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -87,10 +197,11 @@ class _ChatScreenState extends State<ChatScreen> {
       _modelStatus = 'جارٍ تنزيل نموذج Qwen3...';
     });
     try {
-      await _modelService.downloadModel();
+      final path = await _modelService.downloadModel();
       if (!mounted) return;
       setState(() => _modelStatus = 'تم التنزيل. جارٍ تحميل النموذج في الذاكرة...');
-      await _modelService.loadModel();
+      await _modelService.loadModel(path);
+      await _refreshModels();
       if (!mounted) return;
       setState(() {
         _ready = true;
@@ -166,45 +277,81 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   Future<void> _showSettings() async {
+    await _refreshModels();
+    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       backgroundColor: const Color(0xFF1B1D25),
       builder: (sheetContext) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.all(22),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('إعدادات AHMED AI',
-                  style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 12),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: const Icon(Icons.memory, color: Color(0xFFB7A7FF)),
-                title: const Text('Qwen3 1.7B — Q4_K_M'),
-                subtitle: Text(_modelStatus),
-              ),
-              const Text(
-                'يحتاج التنزيل الأول إلى اتصال بالإنترنت ومساحة تخزين كافية. بعد اكتماله، يتم توليد الإجابات محلياً.',
-                style: TextStyle(color: Colors.white70, height: 1.5),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _busy
-                      ? null
-                      : () {
-                          Navigator.pop(sheetContext);
-                          _setupModel();
-                        },
-                  icon: const Icon(Icons.download),
-                  label: Text(_ready ? 'إعادة تحميل النموذج' : 'تنزيل وتجهيز النموذج'),
+          padding: EdgeInsets.fromLTRB(22, 22, 22, 22 + MediaQuery.of(sheetContext).viewInsets.bottom),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('إدارة النماذج المحلية',
+                    style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                const Text(
+                  'تُحفظ الملفات المستوردة داخل مساحة AHMED AI الخاصة. اختر نموذجاً واحداً لتحميله في الذاكرة.',
+                  style: TextStyle(color: Colors.white70, height: 1.5),
                 ),
-              ),
-            ],
+                const SizedBox(height: 14),
+                if (_models.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 18),
+                    child: Center(child: Text('لا توجد نماذج مستوردة بعد.')),
+                  ),
+                ..._models.map((file) {
+                  final active = _modelService.activeModelPath == file.path;
+                  return Card(
+                    color: const Color(0xFF252733),
+                    child: ListTile(
+                      leading: Icon(
+                        active ? Icons.check_circle : Icons.memory,
+                        color: active ? Colors.greenAccent : const Color(0xFFB7A7FF),
+                      ),
+                      title: Text(_modelName(file), maxLines: 2, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${_modelSize(file)} · GGUF${active ? ' · نشط' : ''}'),
+                      onTap: _busy ? null : () => _selectModel(file),
+                      trailing: IconButton(
+                        tooltip: 'حذف النموذج',
+                        onPressed: _busy ? null : () => _deleteModel(file),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ),
+                  );
+                }),
+                const SizedBox(height: 10),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : () {
+                      Navigator.pop(sheetContext);
+                      _importModel();
+                    },
+                    icon: const Icon(Icons.add),
+                    label: const Text('استيراد نموذج GGUF من الهاتف'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _busy ? null : () {
+                      Navigator.pop(sheetContext);
+                      _setupModel();
+                    },
+                    icon: const Icon(Icons.download),
+                    label: const Text('تنزيل نموذج Qwen من الإنترنت'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(_modelStatus, style: const TextStyle(color: Colors.white60, fontSize: 12)),
+              ],
+            ),
           ),
         ),
       ),
