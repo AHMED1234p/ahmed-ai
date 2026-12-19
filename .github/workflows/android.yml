@@ -91,6 +91,27 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Exclude Vulkan from llm_llamacpp native assets
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          packages = list(Path.home().glob(".pub-cache/hosted/pub.dev/llm_llamacpp-0.7.0/hook/build.dart"))
+          if len(packages) != 1:
+              raise SystemExit(f"Expected exactly one llm_llamacpp 0.7.0 build hook, found {len(packages)}")
+          hook = packages[0]
+          source = hook.read_text()
+          enabled = "const List<String> _androidOptionalBackendLibraries = ['libggml-vulkan.so'];"
+          disabled = "const List<String> _androidOptionalBackendLibraries = [];"
+          if disabled in source:
+              print("Vulkan optional backend is already excluded")
+          elif enabled in source:
+              hook.write_text(source.replace(enabled, disabled, 1))
+              print(f"Patched {hook}: Vulkan will not be registered as an Android native asset")
+          else:
+              raise SystemExit("llm_llamacpp build hook changed; refusing an unverified patch")
+          PY
+
       - name: Align file_picker Android library compile SDK
         run: |
           python3 - <<'PY'
