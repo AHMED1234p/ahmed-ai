@@ -73,6 +73,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   bool _memoryPressure = false;
   Timer? _memoryMonitor;
   int? _lastObservedRss;
+  int? _lastMemoryBeforeLoadBytes;
+  int? _lastMemoryAfterLoadBytes;
 
   int? _readProcessRss() {
     try { return ProcessInfo.currentRss; } catch (_) { return null; }
@@ -175,6 +177,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       _modelStatus = 'جارٍ تحميل ${_modelName(file)}...';
     });
     final memoryBeforeLoad = _readProcessRss();
+    _lastMemoryBeforeLoadBytes = memoryBeforeLoad;
     try {
       await _modelService.loadModel(file.path);
       if (!mounted) return;
@@ -182,6 +185,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
         _ready = true;
         _modelStatus = 'النموذج النشط: ${_modelName(file)}';
         _lastObservedRss = _readProcessRss();
+        _lastMemoryAfterLoadBytes = _lastObservedRss;
       });
       await _refreshModels();
       if (mounted) Navigator.of(context).pop();
@@ -301,8 +305,8 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
       return;
     }
 
-    answer.memoryBeforeBytes = _readProcessRss();
-    answer.memoryAfterLoadBytes = _lastObservedRss;
+    answer.memoryBeforeBytes = _lastMemoryBeforeLoadBytes;
+    answer.memoryAfterLoadBytes = _lastMemoryAfterLoadBytes;
     _memoryPressure = false;
     _startMemoryMonitor(answer);
     final generationClock = Stopwatch()..start();
@@ -614,7 +618,8 @@ class _MessageBubble extends StatelessWidget {
                   _MetricLabel(icon: Icons.text_fields, label: 'الأحرف', value: message.outputCharacters.toString()),
                   _MetricLabel(icon: Icons.speed, label: 'حرف/ث', value: (message.charactersPerSecond ?? 0).toStringAsFixed(1)),
                   _MetricLabel(icon: Icons.view_stream_outlined, label: 'دفعات العرض', value: message.outputChunks.toString()),
-                  if (message.memoryBeforeBytes != null) _MetricLabel(icon: Icons.memory, label: 'RAM قبل التوليد', value: _formatBytes(message.memoryBeforeBytes!)),
+                  if (message.memoryBeforeBytes != null) _MetricLabel(icon: Icons.memory, label: 'RAM قبل تحميل النموذج', value: _formatBytes(message.memoryBeforeBytes!)),
+                  if (message.memoryAfterLoadBytes != null) _MetricLabel(icon: Icons.memory_alt, label: 'RAM بعد التحميل', value: _formatBytes(message.memoryAfterLoadBytes!)),
                   if (message.peakMemoryBytes != null) _MetricLabel(icon: Icons.trending_up, label: 'أعلى RAM للتطبيق', value: _formatBytes(message.peakMemoryBytes!)),
                   if (message.memoryAfterGenerationBytes != null) _MetricLabel(icon: Icons.memory_outlined, label: 'RAM بعد التوليد', value: _formatBytes(message.memoryAfterGenerationBytes!)),
                 ],
