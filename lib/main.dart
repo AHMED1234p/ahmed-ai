@@ -168,12 +168,13 @@ class _ChatScreenState extends State<ChatScreen> {
 
   Future<void> _restoreModel() async {
     try {
-      final path = await _modelService.findDownloadedModel();
+      final path = await _modelService.findSavedModel() ??
+          await _modelService.findDownloadedModel();
       if (path == null) {
         if (mounted) setState(() => _modelStatus = 'لا يوجد نموذج نشط. استورد ملف GGUF للبدء.');
         return;
       }
-      if (mounted) setState(() => _modelStatus = 'تم العثور على Qwen. جارٍ تحميله...');
+      if (mounted) setState(() => _modelStatus = 'تم العثور على نموذج محفوظ. جارٍ تحميله...');
       await _modelService.loadModel(path);
       if (!mounted) return;
       setState(() {
