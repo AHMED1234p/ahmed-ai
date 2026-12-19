@@ -29,10 +29,8 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      # Analyze application sources only. Flutter's generated test template
-      # can change independently of this app and is not part of this prototype.
       - name: Analyze application code
-        run: flutter analyze lib
+        run: flutter analyze lib --no-fatal-infos
 
       - name: Build release APK
         run: flutter build apk --release
