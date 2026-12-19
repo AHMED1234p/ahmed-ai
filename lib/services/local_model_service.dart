@@ -23,6 +23,19 @@ class LocalModelService {
     return dir;
   }
 
+  Future<File> _activeModelFile() async {
+    final appDir = await getApplicationSupportDirectory();
+    return File('${appDir.path}/active_model.txt');
+  }
+
+  Future<String?> findSavedModel() async {
+    final marker = await _activeModelFile();
+    if (!await marker.exists()) return null;
+    final path = (await marker.readAsString()).trim();
+    if (path.isEmpty || !await File(path).exists()) return null;
+    return path;
+  }
+
   Future<String> _expectedModelPath() async {
     final dir = await _modelsDirectory();
     return '${dir.path}/$modelFileName';
@@ -80,6 +93,10 @@ class LocalModelService {
   Future<void> deleteModel(String path) async {
     if (_modelPath == path) {
       await unloadModel();
+    }
+    final marker = await _activeModelFile();
+    if (await marker.exists() && (await marker.readAsString()).trim() == path) {
+      await marker.delete();
     }
     final file = File(path);
     if (await file.exists()) await file.delete();
@@ -139,6 +156,8 @@ class LocalModelService {
       await chat.loadModel(path);
       _chat = chat;
       _modelPath = path;
+      final marker = await _activeModelFile();
+      await marker.writeAsString(path, flush: true);
     } catch (_) {
       chat.dispose();
       rethrow;
