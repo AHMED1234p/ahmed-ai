@@ -81,10 +81,13 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _importModel() async {
     if (_busy) return;
     try {
+      // Android's document picker may reject custom extension filters.
+      // Use the system picker without a filter, then validate the selected
+      // file's .gguf extension in LocalModelService.importModel().
       final result = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['gguf'],
+        type: FileType.any,
         allowMultiple: false,
+        withData: false,
       );
       if (result == null || result.files.single.path == null) return;
       setState(() {
