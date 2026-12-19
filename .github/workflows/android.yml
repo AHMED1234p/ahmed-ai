@@ -28,10 +28,19 @@ jobs:
 
       - name: Ensure Android network permissions
         run: |
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          grep -q 'android.permission.INTERNET' "$MANIFEST" || sed -i '/<manifest /a\\    <uses-permission android:name="android.permission.INTERNET" />' "$MANIFEST"
-          grep -q 'android.permission.ACCESS_NETWORK_STATE' "$MANIFEST" || sed -i '/<manifest /a\\    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />' "$MANIFEST"
-
+          python3 - <<'PY'
+          from pathlib import Path
+          manifest = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text()
+          for permission in (
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+          ):
+              if permission not in content:
+                  end = content.find(">", content.find("<manifest")) + 1
+                  content = content[:end] + f'\n    <uses-permission android:name="{permission}" />' + content[end:]
+          manifest.write_text(content)
+          
       - name: Install dependencies
         run: flutter pub get
 
