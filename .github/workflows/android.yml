@@ -84,7 +84,7 @@ jobs:
                       changed = True
               if not changed:
                   raise SystemExit(f"Could not identify compileSdk declaration in {gradle}")
-              gradle.write_text("\\n".join(lines) + "\\n")
+              gradle.write_text("\n".join(lines) + "\n")
               print(f"Updated {gradle} to compileSdk 36")
           PY
 
