@@ -12,6 +12,10 @@ jobs:
   build:
     name: Build and publish direct APK
     runs-on: ubuntu-latest
+    env:
+      # Force the llm_llamacpp Android native hook to build CPU-only.
+      # The crash report shows SIGSEGV inside libggml-vulkan.so during model loading.
+      LLM_LLAMACPP_ANDROID_VULKAN: "0"
     timeout-minutes: 45
     steps:
       - name: Checkout repository
@@ -137,6 +141,20 @@ jobs:
           done
           echo "Release build failed after 4 attempts."
           exit 1
+
+      - name: Verify APK excludes Vulkan backend
+        run: |
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -f "$APK"
+          if unzip -l "$APK" | grep -q 'libggml-vulkan.so'; then
+            echo "ERROR: Vulkan backend is still packaged despite CPU-only setting."
+            exit 1
+          fi
+          if ! unzip -l "$APK" | grep -q 'libllama.so'; then
+            echo "ERROR: libllama.so is missing from the APK."
+            exit 1
+          fi
+          echo "Verified: libllama.so is present and Vulkan backend is absent."
 
       - name: Publish direct APK download
         env:
