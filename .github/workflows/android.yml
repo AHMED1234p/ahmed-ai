@@ -62,6 +62,25 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      - name: Align file_picker Android library compile SDK
+        run: |
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          candidates = list(Path.home().glob(".pub-cache/hosted/pub.dev/file_picker-*/android/build.gradle"))
+          if not candidates:
+              raise SystemExit("Could not find file_picker Android Gradle build file in the Pub cache")
+          for gradle in candidates:
+              content = gradle.read_text()
+              updated = re.sub(r"\\bcompileSdkVersion\\s+\\d+", "compileSdkVersion 36", content)
+              updated = re.sub(r"\\bcompileSdk\\s*=\\s*\\d+", "compileSdk = 36", updated)
+              if updated == content:
+                  raise SystemExit(f"Could not identify compileSdk declaration in {gradle}")
+              gradle.write_text(updated)
+              print(f"Updated {gradle} to compileSdk 36")
+          PY
+
       - name: Analyze application code
         run: flutter analyze lib --no-fatal-infos
 
