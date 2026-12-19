@@ -26,6 +26,17 @@ jobs:
       - name: Generate Android project
         run: flutter create --platforms=android --org com.ahmedai .
 
+      - name: Set Android compile SDK
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          gradle = Path("android/app/build.gradle.kts")
+          content = gradle.read_text()
+          content = content.replace("compileSdk = flutter.compileSdkVersion", "compileSdk = 36")
+          gradle.write_text(content)
+          PY
+          yes | sdkmanager "platforms;android-36"
+
       - name: Ensure Android network permissions
         run: |
           python3 - <<'PY'
