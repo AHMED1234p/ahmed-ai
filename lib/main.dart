@@ -37,6 +37,16 @@ class ChatMessage {
   ChatMessage({required this.text, required this.fromUser});
   String text;
   final bool fromUser;
+  Duration? firstOutputLatency;
+  Duration? generationDuration;
+  int outputChunks = 0;
+  int outputCharacters = 0;
+
+  double? get charactersPerSecond {
+    final micros = generationDuration?.inMicroseconds;
+    if (micros == null || micros <= 0) return null;
+    return outputCharacters * 1000000 / micros;
+  }
 }
 
 class ChatScreen extends StatefulWidget {
@@ -244,6 +254,8 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
+    final generationClock = Stopwatch()..start();
+    var firstOutputRecorded = false;
     try {
       final history = _messages
           .where((m) => !identical(m, answer))
@@ -253,15 +265,25 @@ class _ChatScreenState extends State<ChatScreen> {
               ))
           .toList();
 
-      await for (final token in _modelService.generate(history)) {
+      await for (final chunk in _modelService.generate(history)) {
         if (!mounted) return;
-        setState(() => answer.text += token);
-        _scrollToBottom();
+        if (chunk.isNotEmpty) {
+          if (!firstOutputRecorded) {
+            answer.firstOutputLatency = generationClock.elapsed;
+            firstOutputRecorded = true;
+          }
+          answer.outputChunks++;
+          answer.outputCharacters += chunk.runes.length;
+          setState(() => answer.text += chunk);
+          _scrollToBottom();
+        }
       }
+      answer.generationDuration = generationClock.elapsed;
       if (answer.text.trim().isEmpty) {
         setState(() => answer.text = 'لم يُرجع النموذج نصاً. حاول مرة أخرى.');
       }
     } catch (e) {
+      answer.generationDuration ??= generationClock.elapsed;
       if (mounted) setState(() => answer.text = 'حدث خطأ أثناء التوليد: $e');
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -510,12 +532,57 @@ class _MessageBubble extends StatelessWidget {
           color: message.fromUser ? const Color(0xFF343044) : const Color(0xFF1B1D25),
           borderRadius: BorderRadius.circular(17),
         ),
-        child: Text(message.text, style: const TextStyle(height: 1.5)),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(message.text, style: const TextStyle(height: 1.5)),
+            if (!message.fromUser && message.generationDuration != null) ...[
+              const SizedBox(height: 9),
+              const Divider(height: 1, color: Colors.white12),
+              const SizedBox(height: 7),
+              Wrap(
+                spacing: 12,
+                runSpacing: 5,
+                children: [
+                  if (message.firstOutputLatency != null)
+                    _MetricLabel(icon: Icons.bolt, label: 'أول استجابة', value: _formatDuration(message.firstOutputLatency!)),
+                  _MetricLabel(icon: Icons.timer_outlined, label: 'زمن التوليد', value: _formatDuration(message.generationDuration!)),
+                  _MetricLabel(icon: Icons.text_fields, label: 'الأحرف', value: message.outputCharacters.toString()),
+                  _MetricLabel(icon: Icons.speed, label: 'حرف/ث', value: (message.charactersPerSecond ?? 0).toStringAsFixed(1)),
+                  _MetricLabel(icon: Icons.view_stream_outlined, label: 'دفعات العرض', value: message.outputChunks.toString()),
+                ],
+              ),
+              const SizedBox(height: 4),
+              const Text('قياسات نصية تقريبية؛ ليست عدد الرموز (Tokens) الفعلي.', style: TextStyle(fontSize: 9, color: Colors.white38)),
+            ],
+          ],
+        ),
       ),
     );
   }
 }
 
+String _formatDuration(Duration duration) {
+  if (duration.inMilliseconds < 1000) return duration.inMilliseconds.toString() + ' ms';
+  return (duration.inMilliseconds / 1000).toStringAsFixed(2) + ' s';
+}
+
+class _MetricLabel extends StatelessWidget {
+  const _MetricLabel({required this.icon, required this.label, required this.value});
+  final IconData icon;
+  final String label;
+  final String value;
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(icon, size: 12, color: const Color(0xFFB7A7FF)),
+      const SizedBox(width: 4),
+      Text(label + ': ' + value, style: const TextStyle(fontSize: 10, color: Colors.white60)),
+    ],
+  );
+}
 class _Composer extends StatelessWidget {
   const _Composer({required this.controller, required this.onSend, required this.busy});
   final TextEditingController controller;
