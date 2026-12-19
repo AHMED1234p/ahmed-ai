@@ -101,12 +101,6 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
   void didHaveMemoryPressure() {
     _memoryPressure = true;
     if (mounted) setState(() => _modelStatus = 'تحذير: Android أبلغ عن ضغط على الذاكرة؛ يجري إيقاف التوليد بأمان.');
@@ -115,6 +109,7 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refreshModels();
     _restoreModel();
   }
