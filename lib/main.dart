@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:async';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -41,6 +42,11 @@ class ChatMessage {
   Duration? generationDuration;
   int outputChunks = 0;
   int outputCharacters = 0;
+  int? memoryBeforeBytes;
+  int? memoryAfterLoadBytes;
+  int? peakMemoryBytes;
+  int? memoryAfterGenerationBytes;
+  bool memoryPressureInterrupted = false;
 
   double? get charactersPerSecond {
     final micros = generationDuration?.inMicroseconds;
@@ -55,7 +61,7 @@ class ChatScreen extends StatefulWidget {
   State<ChatScreen> createState() => _ChatScreenState();
 }
 
-class _ChatScreenState extends State<ChatScreen> {
+class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   final _modelService = LocalModelService();
@@ -64,6 +70,45 @@ class _ChatScreenState extends State<ChatScreen> {
   bool _ready = false;
   String _modelStatus = 'جارٍ التحقق من النماذج...';
   List<File> _models = [];
+  bool _memoryPressure = false;
+  Timer? _memoryMonitor;
+  int? _lastObservedRss;
+
+  int? _readProcessRss() {
+    try { return ProcessInfo.currentRss; } catch (_) { return null; }
+  }
+
+  void _startMemoryMonitor(ChatMessage answer) {
+    _memoryMonitor?.cancel();
+    void sample() {
+      final rss = _readProcessRss();
+      if (rss == null) return;
+      _lastObservedRss = rss;
+      if (answer.peakMemoryBytes == null || rss > answer.peakMemoryBytes!) {
+        answer.peakMemoryBytes = rss;
+      }
+    }
+    sample();
+    _memoryMonitor = Timer.periodic(const Duration(seconds: 2), (_) => sample());
+  }
+
+  void _stopMemoryMonitor(ChatMessage answer) {
+    _memoryMonitor?.cancel();
+    _memoryMonitor = null;
+    answer.memoryAfterGenerationBytes = _readProcessRss();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    _memoryPressure = true;
+    if (mounted) setState(() => _modelStatus = 'تحذير: Android أبلغ عن ضغط على الذاكرة؛ يجري إيقاف التوليد بأمان.');
+  }
 
   @override
   void initState() {
@@ -129,12 +174,14 @@ class _ChatScreenState extends State<ChatScreen> {
       _busy = true;
       _modelStatus = 'جارٍ تحميل ${_modelName(file)}...';
     });
+    final memoryBeforeLoad = _readProcessRss();
     try {
       await _modelService.loadModel(file.path);
       if (!mounted) return;
       setState(() {
         _ready = true;
         _modelStatus = 'النموذج النشط: ${_modelName(file)}';
+        _lastObservedRss = _readProcessRss();
       });
       await _refreshModels();
       if (mounted) Navigator.of(context).pop();
@@ -254,6 +301,10 @@ class _ChatScreenState extends State<ChatScreen> {
       return;
     }
 
+    answer.memoryBeforeBytes = _readProcessRss();
+    answer.memoryAfterLoadBytes = _lastObservedRss;
+    _memoryPressure = false;
+    _startMemoryMonitor(answer);
     final generationClock = Stopwatch()..start();
     var firstOutputRecorded = false;
     try {
@@ -267,6 +318,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
       await for (final chunk in _modelService.generate(history)) {
         if (!mounted) return;
+        if (_memoryPressure) {
+          answer.memoryPressureInterrupted = true;
+          break;
+        }
         if (chunk.isNotEmpty) {
           if (!firstOutputRecorded) {
             answer.firstOutputLatency = generationClock.elapsed;
@@ -279,6 +334,11 @@ class _ChatScreenState extends State<ChatScreen> {
         }
       }
       answer.generationDuration = generationClock.elapsed;
+      if (answer.memoryPressureInterrupted) {
+        await _modelService.unloadModel();
+        if (mounted) setState(() { _ready = false; _modelStatus = 'أُوقف التوليد بسبب ضغط الذاكرة، وتم تحرير النموذج من الذاكرة.'; });
+        answer.text += '\n\n[أُوقف التوليد لحماية الهاتف من ضغط الذاكرة.]';
+      }
       if (answer.text.trim().isEmpty) {
         setState(() => answer.text = 'لم يُرجع النموذج نصاً. حاول مرة أخرى.');
       }
@@ -286,6 +346,7 @@ class _ChatScreenState extends State<ChatScreen> {
       answer.generationDuration ??= generationClock.elapsed;
       if (mounted) setState(() => answer.text = 'حدث خطأ أثناء التوليد: $e');
     } finally {
+      _stopMemoryMonitor(answer);
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -386,6 +447,8 @@ class _ChatScreenState extends State<ChatScreen> {
 
   @override
   void dispose() {
+    _memoryMonitor?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _controller.dispose();
     _scrollController.dispose();
     _modelService.dispose();
@@ -551,16 +614,25 @@ class _MessageBubble extends StatelessWidget {
                   _MetricLabel(icon: Icons.text_fields, label: 'الأحرف', value: message.outputCharacters.toString()),
                   _MetricLabel(icon: Icons.speed, label: 'حرف/ث', value: (message.charactersPerSecond ?? 0).toStringAsFixed(1)),
                   _MetricLabel(icon: Icons.view_stream_outlined, label: 'دفعات العرض', value: message.outputChunks.toString()),
+                  if (message.memoryBeforeBytes != null) _MetricLabel(icon: Icons.memory, label: 'RAM قبل التوليد', value: _formatBytes(message.memoryBeforeBytes!)),
+                  if (message.peakMemoryBytes != null) _MetricLabel(icon: Icons.trending_up, label: 'أعلى RAM للتطبيق', value: _formatBytes(message.peakMemoryBytes!)),
+                  if (message.memoryAfterGenerationBytes != null) _MetricLabel(icon: Icons.memory_outlined, label: 'RAM بعد التوليد', value: _formatBytes(message.memoryAfterGenerationBytes!)),
                 ],
               ),
               const SizedBox(height: 4),
-              const Text('قياسات نصية تقريبية؛ ليست عدد الرموز (Tokens) الفعلي.', style: TextStyle(fontSize: 9, color: Colors.white38)),
+              const Text('RAM تقيس الذاكرة المقيمة لعملية التطبيق (RSS)، وليست إجمالي ذاكرة الهاتف. القياسات دورية وقد تفوّت القمم القصيرة.', style: TextStyle(fontSize: 9, color: Colors.white38)),
+              const Text('قياسات السرعة بالأحرف وليست عدد الرموز (Tokens) الفعلي.', style: TextStyle(fontSize: 9, color: Colors.white38)),
             ],
           ],
         ),
       ),
     );
   }
+}
+
+String _formatBytes(int bytes) {
+  if (bytes >= 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
 }
 
 String _formatDuration(Duration duration) {
