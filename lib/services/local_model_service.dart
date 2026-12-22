@@ -148,8 +148,10 @@ class LocalModelService {
     await unloadModel();
     final chat = LlamaCppChatRepository(
       contextSize: 2048,
-      batchSize: 128,
-      threads: 4,
+      batchSize: 256,
+      // Use every logical processor Android reports to Dart.
+      // This maximizes CPU throughput, but can increase heat and contention.
+      threads: Platform.numberOfProcessors,
       nGpuLayers: 0,
     );
     try {
