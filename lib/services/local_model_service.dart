@@ -148,12 +148,15 @@ class LocalModelService {
     await unloadModel();
     final chat = LlamaCppChatRepository(
       contextSize: 2048,
-      batchSize: 256,
-      threads: null,
+      batchSize: 128,
+      threads: 4,
       nGpuLayers: 0,
     );
     try {
-      await chat.loadModel(path);
+      await chat.loadModel(
+        path,
+        options: const ModelLoadOptions(useMemoryMap: true),
+      );
       _chat = chat;
       _modelPath = path;
       final marker = await _activeModelFile();
@@ -170,22 +173,42 @@ class LocalModelService {
     _modelPath = null;
   }
 
-  Stream<String> generate(List<LLMMessage> history) async* {
+  Stream<LLMChunk> generate(
+    List<LLMMessage> history, {
+    required int maxOutputTokens,
+    required bool analysisMode,
+  }) async* {
     final chat = _chat;
     if (chat == null) throw StateError('النموذج غير محمّل.');
+
+    final systemPrompt = StringBuffer(
+      'أنت AHMED AI، مساعد متخصص في البرمجة والأمن السيبراني. '
+      'ساعد في تطوير البرمجيات، مراجعة الأكواد، تحليل الثغرات، أمن الشبكات والأنظمة، '
+      'والاختبارات الأمنية المصرح بها. ارفض المساعدة في استهداف أنظمة أو أشخاص دون إذن. '
+      'أجب بالعربية الواضحة ما لم يطلب المستخدم لغة أخرى، وكن دقيقاً ولا تخترع نتائج.',
+    );
+    if (analysisMode) {
+      systemPrompt.write(
+        ' حلّل المسألة بعناية قبل الإجابة، وافحص الافتراضات والحالات الحدّية، '
+        'ثم اعرض خلاصة منهجك والنتيجة والخطوات العملية دون إطالة أو ادعاء عرض تفكير داخلي حرفي.',
+      );
+    }
+
     final stream = chat.streamChat(
       'ahmed-local-model',
       messages: [
-        LLMMessage(
-          role: LLMRole.system,
-          content: 'أنت AHMED AI، مساعد ذكي ومفيد. أجب بالعربية الواضحة ما لم يطلب المستخدم لغة أخرى. كن دقيقاً ولا تدّعِ معرفة ما لا تعرفه.',
-        ),
+        LLMMessage(role: LLMRole.system, content: systemPrompt.toString()),
         ...history,
       ],
+      options: LLMChatOptions(
+        temperature: 0.2,
+        topP: 0.9,
+        topK: 40,
+        maxOutputTokens: maxOutputTokens,
+      ),
     );
     await for (final chunk in stream) {
-      final token = chunk.message?.content ?? '';
-      if (token.isNotEmpty) yield token;
+      yield chunk;
     }
   }
 
