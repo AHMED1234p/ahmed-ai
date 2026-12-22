@@ -42,6 +42,8 @@ class ChatMessage {
   Duration? generationDuration;
   int outputChunks = 0;
   int outputCharacters = 0;
+  int? promptTokens;
+  int? completionTokens;
   int? memoryBeforeBytes;
   int? memoryAfterLoadBytes;
   int? peakMemoryBytes;
@@ -52,6 +54,12 @@ class ChatMessage {
     final micros = generationDuration?.inMicroseconds;
     if (micros == null || micros <= 0) return null;
     return outputCharacters * 1000000 / micros;
+  }
+
+  double? get tokensPerSecond {
+    final micros = generationDuration?.inMicroseconds;
+    if (completionTokens == null || micros == null || micros <= 0) return null;
+    return completionTokens! * 1000000 / micros;
   }
 }
 
@@ -71,6 +79,18 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
   String _modelStatus = 'جارٍ التحقق من النماذج...';
   List<File> _models = [];
   bool _memoryPressure = false;
+  String _responseMode = 'متوازن';
+  bool _thinkingMode = false;
+  int get _maxOutputTokens {
+    switch (_responseMode) {
+      case 'سريع':
+        return 256;
+      case 'مفصل':
+        return 1024;
+      default:
+        return 512;
+    }
+  }
   Timer? _memoryMonitor;
   int? _lastObservedRss;
   int? _lastMemoryBeforeLoadBytes;
@@ -315,20 +335,32 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
               ))
           .toList();
 
-      await for (final chunk in _modelService.generate(history)) {
+      await for (final chunk in _modelService.generate(
+        history,
+        maxOutputTokens: _maxOutputTokens,
+        analysisMode: _thinkingMode,
+      )) {
         if (!mounted) return;
         if (_memoryPressure) {
           answer.memoryPressureInterrupted = true;
           break;
         }
-        if (chunk.isNotEmpty) {
+        final usage = chunk.usage;
+        if (usage != null) {
+          answer.promptTokens = usage.promptTokens;
+          answer.completionTokens = usage.completionTokens;
+        }
+        answer.promptTokens ??= chunk.promptEvalCount;
+        answer.completionTokens ??= chunk.evalCount;
+        final content = chunk.message?.content ?? '';
+        if (content.isNotEmpty) {
           if (!firstOutputRecorded) {
             answer.firstOutputLatency = generationClock.elapsed;
             firstOutputRecorded = true;
           }
           answer.outputChunks++;
-          answer.outputCharacters += chunk.runes.length;
-          setState(() => answer.text += chunk);
+          answer.outputCharacters += content.runes.length;
+          setState(() => answer.text += content);
           _scrollToBottom();
         }
       }
@@ -435,6 +467,40 @@ class _ChatScreenState extends State<ChatScreen> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(height: 8),
+                const Divider(color: Colors.white12, height: 24),
+                const Text('إعدادات التوليد',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  value: _responseMode,
+                  decoration: const InputDecoration(
+                    labelText: 'سرعة / طول الرد',
+                    helperText: 'سريع: 256 · متوازن: 512 · مفصل: 1024 رمز كحد أقصى',
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'سريع', child: Text('سريع — ردود أقصر')),
+                    DropdownMenuItem(value: 'متوازن', child: Text('متوازن — افتراضي')),
+                    DropdownMenuItem(value: 'مفصل', child: Text('مفصل — ردود أطول')),
+                  ],
+                  onChanged: _busy ? null : (value) {
+                    if (value != null) setState(() => _responseMode = value);
+                  },
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('وضع التفكير / التحليل'),
+                  subtitle: const Text('يطلب فحص الافتراضات والحالات الحدّية وتقديم خلاصة التحليل؛ لا يضيف قدرة استدلال أصلية للنموذج.'),
+                  value: _thinkingMode,
+                  onChanged: _busy ? null : (value) => setState(() => _thinkingMode = value),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'تحسين الذاكرة: memory mapping مفعّل، ودفعة المعالجة 128، وخيوط CPU محددة بـ 4. لا يوجد تفريغ إلى GPU حالياً لتجنب مسار Vulkan الذي سبب انهياراً سابقاً.',
+                  style: TextStyle(color: Colors.white54, fontSize: 11, height: 1.4),
+                ),
+                const SizedBox(height: 10),
                 Text(_modelStatus, style: const TextStyle(color: Colors.white60, fontSize: 12)),
               ],
             ),
@@ -613,6 +679,10 @@ class _MessageBubble extends StatelessWidget {
                   _MetricLabel(icon: Icons.text_fields, label: 'الأحرف', value: message.outputCharacters.toString()),
                   _MetricLabel(icon: Icons.speed, label: 'حرف/ث', value: (message.charactersPerSecond ?? 0).toStringAsFixed(1)),
                   _MetricLabel(icon: Icons.view_stream_outlined, label: 'دفعات العرض', value: message.outputChunks.toString()),
+                  _MetricLabel(icon: Icons.numbers, label: 'رموز الإدخال', value: message.promptTokens?.toString() ?? 'غير متاح'),
+                  _MetricLabel(icon: Icons.token, label: 'رموز الإخراج', value: message.completionTokens?.toString() ?? 'غير متاح'),
+                  if (message.tokensPerSecond != null)
+                    _MetricLabel(icon: Icons.speed, label: 'رمز/ث', value: message.tokensPerSecond!.toStringAsFixed(2)),
                   if (message.memoryBeforeBytes != null) _MetricLabel(icon: Icons.memory, label: 'RAM قبل تحميل النموذج', value: _formatBytes(message.memoryBeforeBytes!)),
                   if (message.memoryAfterLoadBytes != null) _MetricLabel(icon: Icons.memory, label: 'RAM بعد التحميل', value: _formatBytes(message.memoryAfterLoadBytes!)),
                   if (message.peakMemoryBytes != null) _MetricLabel(icon: Icons.trending_up, label: 'أعلى RAM للتطبيق', value: _formatBytes(message.peakMemoryBytes!)),
@@ -621,7 +691,7 @@ class _MessageBubble extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               const Text('RAM تقيس الذاكرة المقيمة لعملية التطبيق (RSS)، وليست إجمالي ذاكرة الهاتف. القياسات دورية وقد تفوّت القمم القصيرة.', style: TextStyle(fontSize: 9, color: Colors.white38)),
-              const Text('قياسات السرعة بالأحرف وليست عدد الرموز (Tokens) الفعلي.', style: TextStyle(fontSize: 9, color: Colors.white38)),
+              const Text('عداد Tokens يعتمد على بيانات المحرك إن أرسلها؛ قد لا يوفر llama.cpp عدد رموز الإدخال/الإخراج في كل بناء، وعندها يظهر «غير متاح» بدلاً من تقدير مضلل.', style: TextStyle(fontSize: 9, color: Colors.white38)),
             ],
           ],
         ),
